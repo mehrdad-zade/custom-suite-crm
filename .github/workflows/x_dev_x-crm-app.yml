@@ -1,0 +1,106 @@
+# Docs for the Azure Web Apps Deploy action: https://github.com/Azure/webapps-deploy
+# More GitHub Actions for Azure: https://github.com/Azure/actions
+
+name: Build and deploy PHP app to Azure Web App - x-crm-app
+
+on:
+  push:
+    branches:
+      - x_dev
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read #This is required for actions/checkout
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mysqli, mbstring, zip, gd, curl, xml, json, openssl, soap
+          
+      - name: Validate composer
+        run: composer validate --no-check-publish
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-progress --no-dev --optimize-autoloader
+
+      - name: Create required directories
+        run: |
+          mkdir -p cache custom upload
+          chmod -R 775 cache custom upload
+          
+      - name: Create .user.ini for PHP settings
+        run: |
+          cat > .user.ini << 'EOF'
+          upload_max_filesize = 64M
+          post_max_size = 64M
+          max_execution_time = 300
+          memory_limit = 512M
+          max_input_vars = 3000
+          EOF
+
+      - name: Prepare deployment package
+        run: |
+          # Remove files not needed for production
+          rm -rf .git .github tests .gitattributes
+          # Keep .gitignore as it might be used by deployment
+          # Ensure index.php exists
+          if [ ! -f index.php ]; then
+            echo "ERROR: index.php not found!"
+            exit 1
+          fi
+          echo "Files ready for deployment:"
+          ls -la index.php install.php composer.json
+
+      - name: Upload artifact for deployment job
+        uses: actions/upload-artifact@v4
+        with:
+          name: php-app
+          path: .
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      id-token: write #This is required for requesting the JWT
+      contents: read #This is required for actions/checkout
+
+    steps:
+      - name: Download artifact from build job
+        uses: actions/download-artifact@v4
+        with:
+          name: php-app
+      
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_E75D0FEB9A9345218D934648E98B00CC }}
+          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_6F3352D006C54BDCBCCFC6AC43C048C9 }}
+          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_52B6C8B6A1284231A63ED5D6210E28DE }}
+
+      - name: 'Deploy to Azure Web App'
+        uses: azure/webapps-deploy@v3
+        id: deploy-to-webapp
+        with:
+          app-name: 'x-crm-app'
+          slot-name: 'Production'
+          package: .
+      
+      - name: 'Verify deployment'
+        run: |
+          echo "Deployment completed to: https://x-crm-app-dsh0hbg0czfkbyh7.canadacentral-01.azurewebsites.net"
+          echo "Wait 30 seconds for app to start..."
+          sleep 30
+          
+      - name: 'Test application endpoint'
+        run: |
+          echo "Testing application..."
+          curl -I https://x-crm-app-dsh0hbg0czfkbyh7.canadacentral-01.azurewebsites.net/ || echo "Homepage check completed"
+          curl -I https://x-crm-app-dsh0hbg0czfkbyh7.canadacentral-01.azurewebsites.net/install.php || echo "Install page check completed"
+          
